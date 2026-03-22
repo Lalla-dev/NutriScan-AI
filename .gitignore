@@ -1,0 +1,17 @@
+# Ignore the local databases
+nutriscan.db
+
+# Ignore massive ML models
+*.keras
+*.h5
+*.tflite
+
+# Ignore massive training datasets & images
+*.zip
+Indian Food Images/
+
+# Ignore Python cache
+__pycache__/
+
+# Ignore Streamlit secrets (for later!)
+.streamlit/
