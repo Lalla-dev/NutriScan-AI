@@ -1,0 +1,29 @@
+# Ignore local databases and user data
+nutriscan.db
+users.json
+
+# Ignore secrets
+.streamlit/
+.streamlitsecrets.toml
+secrets.toml
+*.env
+
+# Ignore virtual environments & dependencies
+.venv/
+node_modules/
+
+# Ignore massive ML models
+*.keras
+*.h5
+*.tflite
+
+# Ignore massive training datasets & split directories
+*.zip
+Indian Food Images/
+food_dataset/
+food_split/
+nutriscan_results/
+
+# Ignore Python cache
+__pycache__/
+*.pyc
