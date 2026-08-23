@@ -40,6 +40,22 @@ USER_FILE = "users.json"
 DB_FILE = "nutriscan.db"
 MODEL_FILE = "nutriscan_model_finetuned.keras"
 
+# =========================================================
+# MOBILENETV2 PREPROCESSING CONFIGURATION
+# =========================================================
+# IMPORTANT: Preprocessing used during inference MUST match the preprocessing
+# method used during model training.
+#
+# Available modes:
+#   - "raw"          : Passes raw float32 pixel values (0 to 255) directly.
+#                      (Default: Required for legacy nutriscan_model_finetuned.keras)
+#   - "mobilenet_v2" : Applies tf.keras.applications.mobilenet_v2.preprocess_input
+#                      which scales pixels to range [-1, 1].
+#                      (Use this mode when swapping to the newly retrained MobileNetV2 model!)
+#   - "rescale"      : Rescales pixel values to range [0, 1] (division by 255.0).
+#
+MODEL_PREPROCESSING_MODE = "raw"
+
 RDI = {
     "Calories": 2000,
     "Protein": 50,
@@ -82,6 +98,14 @@ def hash_password(password: str) -> str:
 
 
 def file_hash(data: bytes) -> str:
+    """
+    Computes an MD5 checksum of raw image bytes for IN-MEMORY SESSION CACHING.
+    
+    NOTE: This is used solely to prevent unnecessary repeated ML inference
+    and Gemini API calls when interacting with Streamlit UI elements (e.g. sliders)
+    during the ACTIVE user session. It is NOT a permanent database-level duplicate
+    detection mechanism. Upon restarting the app or session, normal analysis occurs.
+    """
     return hashlib.md5(data).hexdigest()
 
 
@@ -155,6 +179,14 @@ def fallback_suggestion(predicted_name: str, notes: str = ""):
 
 
 def fallback_nutrition(predicted_name: str, notes: str = ""):
+    """
+    LOCAL HEURISTIC FALLBACK NUTRITION ESTIMATION
+    
+    IMPORTANT NOTE: This function provides approximate, rule-based heuristic
+    nutritional estimates when the Gemini Vision API is unavailable or offline.
+    These values are local rule-based estimations for demonstration/fallback purposes
+    and should NOT be presented as scientifically validated measurements.
+    """
     name = (predicted_name or "Unknown Food").lower()
     calories = 280
     protein = 12
@@ -349,6 +381,12 @@ def load_today_meal_count(user):
 
 
 def load_weekly_calories(user, days=7):
+    """
+    Loads daily total calorie consumption for the specified user over the last N days.
+    
+    NOTE: This is an application-level user calorie tracking feature, representing
+    total user intake per day. It is NOT model accuracy or experimental ML evaluation data.
+    """
     start = date.today() - timedelta(days=days - 1)
     conn = sqlite3.connect(DB_FILE)
     df = pd.read_sql_query(
@@ -364,18 +402,24 @@ def load_weekly_calories(user, days=7):
     )
     conn.close()
 
+    # Generate full date range for complete 7-day series (ensures missing days show 0)
     all_days = pd.date_range(start=start, end=date.today(), freq="D")
-    chart_df = pd.DataFrame({"day": all_days, "calories": 0.0})
+    
+    # Format days as clean YYYY-MM-DD strings for readable X-axis labels
+    chart_df = pd.DataFrame({
+        "day": [d.strftime("%Y-%m-%d") for d in all_days],
+        "calories": 0.0
+    })
 
     if not df.empty:
         mapping = {}
         for _, row in df.iterrows():
             try:
-                mapping[pd.to_datetime(row["day"]).date()] = float(row["calories"] or 0)
+                mapping[str(row["day"])] = float(row["calories"] or 0)
             except Exception:
                 pass
 
-        chart_df["calories"] = chart_df["day"].apply(lambda d: mapping.get(d.date(), 0.0))
+        chart_df["calories"] = chart_df["day"].apply(lambda d: mapping.get(d, 0.0))
 
     return chart_df
 
@@ -396,6 +440,30 @@ def load_ai_model():
     return None
 
 
+def preprocess_image_for_model(img_resized: Image.Image) -> np.ndarray:
+    """
+    Applies configurable image preprocessing before feeding images to MobileNetV2.
+    Controlled by MODEL_PREPROCESSING_MODE constant.
+    """
+    img_array = np.array(img_resized, dtype=np.float32)
+    img_array = np.expand_dims(img_array, axis=0)
+
+    if MODEL_PREPROCESSING_MODE == "mobilenet_v2":
+        # MobileNetV2 standard preprocessing: scales pixels to [-1, 1]
+        try:
+            from tensorflow.keras.applications.mobilenet_v2 import preprocess_input
+            return preprocess_input(img_array)
+        except ImportError:
+            return (img_array / 127.5) - 1.0
+    elif MODEL_PREPROCESSING_MODE == "rescale":
+        # Rescaling mode: scales pixels to [0, 1]
+        return img_array / 255.0
+    else:
+        # "raw" mode: passes raw float32 (0-255) pixels directly
+        # Required for legacy nutriscan_model_finetuned.keras
+        return img_array
+
+
 def predict_food(image_bytes, model):
     if model is None:
         return "Unknown Food"
@@ -403,8 +471,8 @@ def predict_food(image_bytes, model):
     try:
         img = open_image(image_bytes)
         img_resized = img.resize((224, 224))
-        img_array = np.array(img_resized, dtype=np.float32)
-        img_array = np.expand_dims(img_array, axis=0)
+        # Preprocessing mode configured via MODEL_PREPROCESSING_MODE
+        img_array = preprocess_image_for_model(img_resized)
         predictions = model.predict(img_array, verbose=0)
         return CLASS_NAMES[int(np.argmax(predictions[0]))]
     except Exception:
@@ -827,12 +895,28 @@ with right_col:
                 st.session_state.analyzed_food_name = updated.get("Actual_Food", predicted_food).title()
                 st.rerun()
 
-        st.markdown("### 📊 Nutrition")
+        st.markdown("### 📊 Macros")
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Calories", f"{data.get('Calories', 0)} kcal")
         m2.metric("Protein", f"{data.get('Protein', 0)} g")
         m3.metric("Carbs", f"{data.get('Carbohydrates', 0)} g")
         m4.metric("Fat", f"{data.get('Fat', 0)} g")
+
+        # =========================================================
+        # 🧪 MICRONUTRIENT DISPLAY SECTION
+        # Displays micronutrients returned by Gemini / fallback function
+        # =========================================================
+        st.markdown("### 🧪 Micronutrients")
+        u1, u2, u3, u4 = st.columns(4)
+        vit_a = data.get("Vitamin_A")
+        vit_c = data.get("Vitamin_C")
+        iron = data.get("Iron")
+        calc = data.get("Calcium")
+
+        u1.metric("Vitamin A", str(vit_a) if vit_a is not None else "N/A")
+        u2.metric("Vitamin C", str(vit_c) if vit_c is not None else "N/A")
+        u3.metric("Iron", str(iron) if iron is not None else "N/A")
+        u4.metric("Calcium", str(calc) if calc is not None else "N/A")
 
         if st.button("💾 Save Meal", use_container_width=True):
             save_meal(
@@ -892,4 +976,4 @@ else:
         </div>
         """, unsafe_allow_html=True)
 
-st.markdown('</div>', unsafe_allow_html=True)
+st.markdown('</div>', unsafe_allow_html=True)
