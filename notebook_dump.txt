@@ -1,0 +1,1805 @@
+--- CELL 0 ---
+import os
+
+IMG_SIZE = (224, 224)
+BATCH_SIZE = 32
+SEED = 42
+
+# ============================================================
+# Find dataset root
+# ============================================================
+
+if 'DATASET_ROOT' not in locals():
+    possible_paths = [
+        '/content/Indian Food Images',
+        '/content/Indian Food Images/Indian Food Images',
+        '/content/drive/MyDrive/NutriScan/Indian Food Images/Indian Food Images',
+        './Indian Food Images/Indian Food Images',
+        './Indian Food Images'
+    ]
+
+    DATASET_ROOT = None
+
+    for p in possible_paths:
+        if os.path.exists(p):
+            DATASET_ROOT = p
+            break
+
+assert DATASET_ROOT is not None, "Dataset folder not found!"
+
+# ============================================================
+# Get ONLY actual class folders
+# ============================================================
+
+CLASS_NAMES = sorted([
+    name for name in os.listdir(DATASET_ROOT)
+    if os.path.isdir(os.path.join(DATASET_ROOT, name))
+])
+
+NUM_CLASSES = len(CLASS_NAMES)
+
+print("Dataset root:", DATASET_ROOT)
+print("Classes found:", NUM_CLASSES)
+
+print("\nFirst 10 classes:")
+print(CLASS_NAMES[:10])
+
+assert NUM_CLASSES == 80, f"Expected 80 classes, but found {NUM_CLASSES}"
+
+print("\nFolder-to-class mapping verified: OK")
+--- CELL 1 ---
+# ============================================================
+# OPTION A: Upload files directly
+# ============================================================
+# from google.colab import files
+# uploaded = files.upload()  # Select nutriscan_model_finetuned.keras and food_dataset.zip
+
+# ============================================================
+# OPTION B: Mount Google Drive (recommended for large files)
+# ============================================================
+# from google.colab import drive
+# drive.mount('/content/drive')
+# !cp '/content/drive/MyDrive/NutriScan/nutriscan_model_finetuned.keras' /content/
+# !cp '/content/drive/MyDrive/NutriScan/food_dataset.zip' /content/
+--- CELL 2 ---
+!pip install numpy matplotlib seaborn tensorflow scikit-learn
+--- CELL 3 ---
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+import tensorflow as tf
+from tensorflow.keras.models import load_model
+from tensorflow.keras.preprocessing.image import ImageDataGenerator, load_img, img_to_array
+from sklearn.metrics import (
+    classification_report, confusion_matrix,
+    accuracy_score, precision_score, recall_score, f1_score,
+    precision_recall_fscore_support
+)
+from sklearn.model_selection import train_test_split
+import shutil
+import warnings
+warnings.filterwarnings('ignore')
+
+print(f'TensorFlow version: {tf.__version__}')
+print(f'GPU available: {tf.config.list_physical_devices("GPU")}')
+--- CELL 4 ---
+# ============================================================
+# Class names - EXACTLY as defined in app.py (lines 50-67)
+# Alphabetically sorted, matches folder names
+# ============================================================
+CLASS_NAMES = [
+    'adhirasam', 'aloo_gobi', 'aloo_matar', 'aloo_methi', 'aloo_shimla_mirch',
+    'aloo_tikki', 'anarsa', 'ariselu', 'bandar_laddu', 'basundi', 'bhatura',
+    'bhindi_masala', 'biryani', 'boondi', 'butter_chicken', 'chak_hao_kheer',
+    'cham_cham', 'chana_masala', 'chapati', 'chhena_kheeri', 'chicken_razala',
+    'chicken_tikka', 'chicken_tikka_masala', 'chikki', 'daal_baati_churma',
+    'daal_puri', 'dal_makhani', 'dal_tadka', 'dharwad_pedha', 'doodhpak',
+    'double_ka_meetha', 'dum_aloo', 'gajar_ka_halwa', 'gavvalu', 'ghevar',
+    'gulab_jamun', 'imarti', 'jalebi', 'kachori', 'kadai_paneer', 'kadhi_pakoda',
+    'kajjikaya', 'kakinada_khaja', 'kalakand', 'karela_bharta', 'kofta',
+    'kuzhi_paniyaram', 'lassi', 'ledikeni', 'litti_chokha', 'lyangcha',
+    'maach_jhol', 'makki_di_roti_sarson_da_saag', 'malapua', 'misi_roti',
+    'misti_doi', 'modak', 'mysore_pak', 'naan', 'navrattan_korma', 'palak_paneer',
+    'paneer_butter_masala', 'phirni', 'pithe', 'poha', 'poornalu', 'pootharekulu',
+    'qubani_ka_meetha', 'rabri', 'ras_malai', 'rasgulla', 'sandesh', 'shankarpali',
+    'sheer_korma', 'sheera', 'shrikhand', 'sohan_halwa', 'sohan_papdi',
+    'sutar_feni', 'unni_appam'
+]
+
+NUM_CLASSES = len(CLASS_NAMES)
+IMG_SIZE = (224, 224)
+BATCH_SIZE = 32
+SEED = 42
+
+# Verify folder names match
+folder_names = sorted(os.listdir(DATASET_ROOT))
+assert folder_names == CLASS_NAMES, 'Folder names do not match CLASS_NAMES!'
+print(f'Classes: {NUM_CLASSES}')
+print(f'Folder-to-class mapping verified: OK')
+--- CELL 5 ---
+# ============================================================
+# Step 3: Create physical train/val/test split directories
+# ============================================================
+SPLIT_DIR = '/content/food_split'
+TRAIN_DIR = os.path.join(SPLIT_DIR, 'train')
+VAL_DIR = os.path.join(SPLIT_DIR, 'val')
+TEST_DIR = os.path.join(SPLIT_DIR, 'test')
+
+if os.path.exists(SPLIT_DIR):
+    print('Split directories already exist. Skipping creation.')
+    print(f'  Train: {sum(len(os.listdir(os.path.join(TRAIN_DIR, c))) for c in os.listdir(TRAIN_DIR))} images')
+    print(f'  Val:   {sum(len(os.listdir(os.path.join(VAL_DIR, c))) for c in os.listdir(VAL_DIR))} images')
+    print(f'  Test:  {sum(len(os.listdir(os.path.join(TEST_DIR, c))) for c in os.listdir(TEST_DIR))} images')
+else:
+    print('Creating stratified 80/10/10 split with seed=42...')
+    np.random.seed(SEED)
+
+    for cls in CLASS_NAMES:
+        # Create directories
+        os.makedirs(os.path.join(TRAIN_DIR, cls), exist_ok=True)
+        os.makedirs(os.path.join(VAL_DIR, cls), exist_ok=True)
+        os.makedirs(os.path.join(TEST_DIR, cls), exist_ok=True)
+
+        # Get all images for this class
+        src_dir = os.path.join(DATASET_ROOT, cls)
+        images = sorted(os.listdir(src_dir))  # Sort for reproducibility
+
+        # First split: 80% train+val, 20% temp (which becomes 10% val + 10% test)
+        train_imgs, temp_imgs = train_test_split(
+            images, test_size=0.2, random_state=SEED
+        )
+        # Second split: 50/50 of the 20% = 10% val + 10% test
+        val_imgs, test_imgs = train_test_split(
+            temp_imgs, test_size=0.5, random_state=SEED
+        )
+
+        # Copy files
+        for img in train_imgs:
+            shutil.copy2(os.path.join(src_dir, img), os.path.join(TRAIN_DIR, cls, img))
+        for img in val_imgs:
+            shutil.copy2(os.path.join(src_dir, img), os.path.join(VAL_DIR, cls, img))
+        for img in test_imgs:
+            shutil.copy2(os.path.join(src_dir, img), os.path.join(TEST_DIR, cls, img))
+
+    # Verify counts
+    train_count = sum(len(os.listdir(os.path.join(TRAIN_DIR, c))) for c in os.listdir(TRAIN_DIR))
+    val_count = sum(len(os.listdir(os.path.join(VAL_DIR, c))) for c in os.listdir(VAL_DIR))
+    test_count = sum(len(os.listdir(os.path.join(TEST_DIR, c))) for c in os.listdir(TEST_DIR))
+
+    print(f'Split complete!')
+    print(f'  Train: {train_count} images ({train_count/40:.0f} per class)')
+    print(f'  Val:   {val_count} images ({val_count/80:.0f} per class)')
+    print(f'  Test:  {test_count} images ({test_count/80:.0f} per class)')
+    print(f'  Total: {train_count + val_count + test_count}')
+
+    # Verify no overlap
+    sample_class = CLASS_NAMES[0]
+    train_set = set(os.listdir(os.path.join(TRAIN_DIR, sample_class)))
+    val_set = set(os.listdir(os.path.join(VAL_DIR, sample_class)))
+    test_set = set(os.listdir(os.path.join(TEST_DIR, sample_class)))
+    assert len(train_set & val_set) == 0, 'Train/Val overlap!'
+    assert len(train_set & test_set) == 0, 'Train/Test overlap!'
+    assert len(val_set & test_set) == 0, 'Val/Test overlap!'
+    print(f'  No overlap verified for class: {sample_class}')
+--- CELL 6 ---
+import os
+
+print("Current folder:", os.getcwd())
+print("\nFiles here:")
+for f in os.listdir():
+    print(f)
+--- CELL 7 ---
+# ============================================================
+# Load the existing trained model
+# ============================================================
+MODEL_PATH = 'nutriscan_model_finetuned.keras'
+existing_model = load_model(MODEL_PATH)
+
+print('=' * 60)
+print('EXISTING MODEL INSPECTION')
+print('=' * 60)
+print(f'Input shape:  {existing_model.input_shape}')
+print(f'Output shape: {existing_model.output_shape}')
+print(f'Num layers:   {len(existing_model.layers)}')
+print(f'Output units: {existing_model.output_shape[-1]}')
+print()
+
+# Print layer-by-layer architecture
+print('Architecture:')
+for i, layer in enumerate(existing_model.layers):
+    trainable_count = sum(tf.keras.backend.count_params(w) for w in layer.trainable_weights)
+    print(f'  [{i}] {type(layer).__name__:30s} name={layer.name:30s} trainable_params={trainable_count:,}')
+
+print()
+assert existing_model.output_shape[-1] == NUM_CLASSES, \
+    f'Output mismatch: model has {existing_model.output_shape[-1]} but we have {NUM_CLASSES} classes'
+print(f'Output matches {NUM_CLASSES} classes: OK')
+--- CELL 8 ---
+existing_model.summary()
+--- CELL 9 ---
+# ============================================================
+# Check for Rescaling layer in the model
+# ============================================================
+has_rescaling = False
+for layer in existing_model.layers:
+    if 'rescaling' in layer.name.lower() or type(layer).__name__ == 'Rescaling':
+        has_rescaling = True
+        print(f'Found Rescaling layer: {layer.name}')
+        break
+    # Check nested models (Sequential data augmentation wrapper)
+    if hasattr(layer, 'layers'):
+        for sub in layer.layers:
+            if 'rescaling' in sub.name.lower() or type(sub).__name__ == 'Rescaling':
+                has_rescaling = True
+                print(f'Found Rescaling in nested model: {sub.name}')
+                break
+
+if not has_rescaling:
+    print('NO Rescaling layer found in the model.')
+    print()
+    print('This means one of two things:')
+    print('  1. The model was trained with raw 0-255 pixels (matching app.py behavior)')
+    print('  2. The model was trained with external rescaling (e.g., rescale=1/255 in ImageDataGenerator)')
+    print()
+    print('We cannot determine which without the original training script.')
+    print('We will test BOTH approaches on a small sample to identify the correct one.')
+--- CELL 10 ---
+# ============================================================
+# Determine preprocessing by testing multiple approaches on
+# SEVERAL images (not just one) for statistical confidence
+# ============================================================
+from tensorflow.keras.applications.mobilenet_v2 import preprocess_input as mnv2_preprocess
+
+print('Testing 3 preprocessing approaches on 10 sample images...')
+print()
+
+# Collect 10 sample images (1 from first 10 classes)
+sample_paths = []
+sample_labels = []
+for cls_idx in range(10):
+    cls = CLASS_NAMES[cls_idx]
+    cls_dir = os.path.join(DATASET_ROOT, cls)
+    img_name = sorted(os.listdir(cls_dir))[0]
+    sample_paths.append(os.path.join(cls_dir, img_name))
+    sample_labels.append(cls_idx)
+
+correct_raw = 0      # Raw 0-255
+correct_scaled = 0   # Scaled 0-1 (rescale=1/255)
+correct_mnv2 = 0     # MobileNetV2 preprocess_input (-1 to 1)
+
+for path, true_label in zip(sample_paths, sample_labels):
+    img = load_img(path, target_size=IMG_SIZE)
+    arr = img_to_array(img)  # float32, 0-255
+    batch = np.expand_dims(arr, axis=0)
+
+    # Approach 1: Raw 0-255
+    pred1 = existing_model.predict(batch, verbose=0)
+    if np.argmax(pred1) == true_label:
+        correct_raw += 1
+
+    # Approach 2: Scaled 0-1
+    pred2 = existing_model.predict(batch / 255.0, verbose=0)
+    if np.argmax(pred2) == true_label:
+        correct_scaled += 1
+
+    # Approach 3: MobileNetV2 preprocess_input (-1 to 1)
+    pred3 = existing_model.predict(mnv2_preprocess(batch.copy()), verbose=0)
+    if np.argmax(pred3) == true_label:
+        correct_mnv2 += 1
+
+print(f'Results on 10 sample images:')
+print(f'  Raw (0-255):                {correct_raw}/10 correct')
+print(f'  Scaled (0-1):               {correct_scaled}/10 correct')
+print(f'  MobileNetV2 preprocess (-1 to 1): {correct_mnv2}/10 correct')
+print()
+
+# Pick the best approach
+scores = {'raw': correct_raw, 'scaled': correct_scaled, 'mnv2': correct_mnv2}
+best_approach = max(scores, key=scores.get)
+
+if best_approach == 'raw':
+    EXISTING_RESCALE = None
+    EXISTING_PREPROCESS = None
+    print('RESULT: Existing model was trained with RAW pixels (0-255).')
+    print('  Using rescale=None for Experiment A.')
+elif best_approach == 'scaled':
+    EXISTING_RESCALE = 1.0/255.0
+    EXISTING_PREPROCESS = None
+    print('RESULT: Existing model was trained with scaled pixels (0-1).')
+    print('  Using rescale=1/255 for Experiment A.')
+else:
+    EXISTING_RESCALE = None
+    EXISTING_PREPROCESS = mnv2_preprocess
+    print('RESULT: Existing model was trained with MobileNetV2 preprocessing (-1 to 1).')
+    print('  Using preprocess_input for Experiment A.')
+
+print()
+print('NOTE: This determination is empirical. Without the original training')
+print('script, we cannot be 100% certain of the preprocessing used.')
+--- CELL 11 ---
+# ============================================================
+# Experiment A: Load the test set for the existing model
+# Using the SAME physical test split for consistency
+# ============================================================
+expA_datagen = ImageDataGenerator(
+    rescale=EXISTING_RESCALE,
+    preprocessing_function=EXISTING_PREPROCESS
+)
+
+expA_test_gen = expA_datagen.flow_from_directory(
+    TEST_DIR,
+    target_size=IMG_SIZE,
+    batch_size=BATCH_SIZE,
+    class_mode='sparse',  # Model uses sparse_categorical_crossentropy
+    shuffle=False
+)
+
+print(f'Experiment A test samples: {expA_test_gen.samples}')
+
+# Verify class mapping
+gen_classes = list(expA_test_gen.class_indices.keys())
+assert gen_classes == CLASS_NAMES, 'Class mapping mismatch!'
+print('Class mapping verified: OK')
+--- CELL 12 ---
+# ============================================================
+# Experiment A: Predict on test set
+# ============================================================
+print('Experiment A: Running predictions on test set...')
+expA_test_gen.reset()
+expA_predictions = existing_model.predict(expA_test_gen, verbose=1)
+expA_y_pred = np.argmax(expA_predictions, axis=1)
+expA_y_true = expA_test_gen.classes
+
+print(f'Predictions: {len(expA_y_pred)}, True labels: {len(expA_y_true)}')
+--- CELL 13 ---
+# ============================================================
+# Experiment A: Calculate metrics
+# ============================================================
+expA_accuracy = accuracy_score(expA_y_true, expA_y_pred)
+expA_precision = precision_score(expA_y_true, expA_y_pred, average='macro', zero_division=0)
+expA_recall = recall_score(expA_y_true, expA_y_pred, average='macro', zero_division=0)
+expA_f1 = f1_score(expA_y_true, expA_y_pred, average='macro', zero_division=0)
+
+expA_precision_w = precision_score(expA_y_true, expA_y_pred, average='weighted', zero_division=0)
+expA_recall_w = recall_score(expA_y_true, expA_y_pred, average='weighted', zero_division=0)
+expA_f1_w = f1_score(expA_y_true, expA_y_pred, average='weighted', zero_division=0)
+
+print('=' * 65)
+print('  EXPERIMENT A: EXISTING MODEL (EXPLORATORY - SEE DATA LEAKAGE WARNING)')
+print('=' * 65)
+print(f'  Test Accuracy:           {expA_accuracy*100:.2f}%')
+print(f'  Precision (macro):       {expA_precision*100:.2f}%')
+print(f'  Recall (macro):          {expA_recall*100:.2f}%')
+print(f'  F1-Score (macro):        {expA_f1*100:.2f}%')
+print(f'  Precision (weighted):    {expA_precision_w*100:.2f}%')
+print(f'  Recall (weighted):       {expA_recall_w*100:.2f}%')
+print(f'  F1-Score (weighted):     {expA_f1_w*100:.2f}%')
+print('=' * 65)
+print('  WARNING: Original train split unknown. Possible data leakage.')
+print('           Label as EXPLORATORY in paper, not unbiased test accuracy.')
+--- CELL 14 ---
+# ============================================================
+# Experiment A: Classification report
+# ============================================================
+print('Experiment A - Per-Class Classification Report:')
+print('=' * 80)
+expA_report = classification_report(expA_y_true, expA_y_pred, target_names=CLASS_NAMES, zero_division=0)
+print(expA_report)
+
+with open('/content/expA_classification_report.txt', 'w') as f:
+    f.write('EXPERIMENT A: Existing Model Evaluation (EXPLORATORY)\n')
+    f.write('WARNING: Original training split unknown. Possible data leakage.\n')
+    f.write('These results should NOT be presented as unbiased test accuracy.\n')
+    f.write('=' * 60 + '\n')
+    f.write(f'Test Accuracy: {expA_accuracy*100:.2f}%\n')
+    f.write(f'Precision (macro): {expA_precision*100:.2f}%\n')
+    f.write(f'Recall (macro): {expA_recall*100:.2f}%\n')
+    f.write(f'F1-Score (macro): {expA_f1*100:.2f}%\n\n')
+    f.write(expA_report)
+print('Saved: /content/expA_classification_report.txt')
+--- CELL 15 ---
+# ============================================================
+# Experiment A: Confusion Matrix
+# ============================================================
+expA_cm = confusion_matrix(expA_y_true, expA_y_pred)
+
+fig, ax = plt.subplots(figsize=(28, 24))
+sns.heatmap(expA_cm, annot=False, cmap='Blues',
+            xticklabels=CLASS_NAMES, yticklabels=CLASS_NAMES,
+            ax=ax, linewidths=0.3, linecolor='lightgray')
+ax.set_xlabel('Predicted Label', fontsize=14, fontweight='bold')
+ax.set_ylabel('True Label', fontsize=14, fontweight='bold')
+ax.set_title(f'Experiment A: Existing Model - Confusion Matrix (EXPLORATORY)\n'
+             f'Accuracy: {expA_accuracy*100:.2f}% | WARNING: Possible data leakage',
+             fontsize=16, fontweight='bold', pad=20)
+plt.xticks(rotation=90, fontsize=6)
+plt.yticks(rotation=0, fontsize=6)
+plt.tight_layout()
+plt.savefig('/content/expA_confusion_matrix.png', dpi=300, bbox_inches='tight')
+plt.show()
+print('Saved: /content/expA_confusion_matrix.png')
+--- CELL 16 ---
+# ============================================================
+# Experiment B: Create data generators
+# Preprocessing: MobileNetV2 preprocess_input (scales to [-1, 1])
+# This is the DOCUMENTED correct preprocessing for MobileNetV2
+# ============================================================
+from tensorflow.keras.applications.mobilenet_v2 import preprocess_input
+
+# Training: with data augmentation
+train_datagen = ImageDataGenerator(
+    preprocessing_function=preprocess_input,
+    rotation_range=20,
+    width_shift_range=0.2,
+    height_shift_range=0.2,
+    shear_range=0.15,
+    zoom_range=0.15,
+    horizontal_flip=True,
+    fill_mode='nearest'
+)
+
+# Validation and Test: NO augmentation, only preprocessing
+eval_datagen = ImageDataGenerator(
+    preprocessing_function=preprocess_input
+)
+
+train_gen = train_datagen.flow_from_directory(
+    TRAIN_DIR,
+    target_size=IMG_SIZE,
+    batch_size=BATCH_SIZE,
+    class_mode='categorical',
+    shuffle=True,
+    seed=SEED
+)
+
+val_gen = eval_datagen.flow_from_directory(
+    VAL_DIR,
+    target_size=IMG_SIZE,
+    batch_size=BATCH_SIZE,
+    class_mode='categorical',
+    shuffle=False
+)
+
+test_gen = eval_datagen.flow_from_directory(
+    TEST_DIR,
+    target_size=IMG_SIZE,
+    batch_size=BATCH_SIZE,
+    class_mode='categorical',
+    shuffle=False
+)
+
+print(f'Training:   {train_gen.samples} images')
+print(f'Validation: {val_gen.samples} images')
+print(f'Test:       {test_gen.samples} images')
+print(f'Preprocessing: tf.keras.applications.mobilenet_v2.preprocess_input ([-1, 1])')
+
+# Verify class mapping
+assert list(train_gen.class_indices.keys()) == CLASS_NAMES, 'Train class mapping mismatch!'
+assert list(test_gen.class_indices.keys()) == CLASS_NAMES, 'Test class mapping mismatch!'
+print('Class mapping verified: OK')
+--- CELL 17 ---
+# ============================================================
+# Experiment B: Build MobileNetV2 model
+# Architecture matches the existing model:
+#   InputLayer -> MobileNetV2(include_top=False) -> GAP -> Dropout(0.2) -> Dense(80, softmax)
+# ============================================================
+from tensorflow.keras.applications import MobileNetV2
+from tensorflow.keras.layers import GlobalAveragePooling2D, Dense, Dropout
+from tensorflow.keras.models import Model
+from tensorflow.keras.optimizers import Adam
+
+tf.random.set_seed(SEED)
+
+# Load MobileNetV2 pretrained on ImageNet
+base_model = MobileNetV2(
+    weights='imagenet',
+    include_top=False,
+    input_shape=(224, 224, 3)
+)
+
+# Freeze the entire base for Phase 1
+base_model.trainable = False
+
+# Build classification head (matches existing model architecture)
+x = base_model.output
+x = GlobalAveragePooling2D()(x)
+x = Dropout(0.2)(x)  # Same as existing model
+output = Dense(NUM_CLASSES, activation='softmax')(x)
+
+retrain_model = Model(inputs=base_model.input, outputs=output)
+
+retrain_model.compile(
+    optimizer=Adam(learning_rate=1e-3),
+    loss='categorical_crossentropy',
+    metrics=['accuracy']
+)
+
+total_params = retrain_model.count_params()
+trainable_params = sum(tf.keras.backend.count_params(w) for w in retrain_model.trainable_weights)
+print(f'Total parameters:     {total_params:,}')
+print(f'Trainable parameters: {trainable_params:,}')
+print(f'Frozen parameters:    {total_params - trainable_params:,}')
+--- CELL 18 ---
+# ============================================================
+# Experiment B - Phase 1: Train classification head (base frozen)
+# ============================================================
+from tensorflow.keras.callbacks import EarlyStopping, ReduceLROnPlateau
+
+callbacks = [
+    EarlyStopping(
+        monitor='val_loss',
+        patience=5,
+        restore_best_weights=True,
+        verbose=1
+    ),
+    ReduceLROnPlateau(
+        monitor='val_loss',
+        factor=0.5,
+        patience=3,
+        min_lr=1e-7,
+        verbose=1
+    )
+]
+
+EPOCHS_PHASE1 = 20
+
+print('Phase 1: Training classification head (base frozen)...')
+print(f'Epochs: up to {EPOCHS_PHASE1} (early stopping patience=5)')
+print()
+history_phase1 = retrain_model.fit(
+    train_gen,
+    epochs=EPOCHS_PHASE1,
+    validation_data=val_gen,
+    callbacks=callbacks,
+    verbose=1
+)
+--- CELL 19 ---
+# ============================================================
+# Experiment B - Phase 2: Fine-tune MobileNetV2
+# ============================================================
+
+print('Phase 2: Fine-tuning...')
+
+# Enable the base model
+base_model.trainable = True
+
+# Freeze everything except the last 30 layers
+for layer in base_model.layers[:-30]:
+    layer.trainable = False
+
+# Keep BatchNormalization layers frozen
+for layer in base_model.layers[-30:]:
+    if isinstance(layer, tf.keras.layers.BatchNormalization):
+        layer.trainable = False
+
+# Recompile with a LOWER learning rate for fine-tuning
+retrain_model.compile(
+    optimizer=Adam(learning_rate=1e-5),
+    loss='categorical_crossentropy',
+    metrics=['accuracy']
+)
+
+trainable_params = sum(
+    tf.keras.backend.count_params(w)
+    for w in retrain_model.trainable_weights
+)
+
+print(f'Trainable parameters after unfreezing: {trainable_params:,}')
+
+EPOCHS_PHASE2 = 15
+
+history_phase2 = retrain_model.fit(
+    train_gen,
+    epochs=EPOCHS_PHASE2,
+    validation_data=val_gen,
+    callbacks=callbacks,
+    verbose=1
+)
+--- CELL 20 ---
+# ============================================================
+# Experiment B: Evaluate on HELD-OUT test set
+# ============================================================
+
+print('Experiment B: Evaluating retrained model on held-out test set...')
+
+# Important: test_gen must have shuffle=False
+test_gen.reset()
+
+# Keras evaluation
+test_loss, test_accuracy_keras = retrain_model.evaluate(
+    test_gen,
+    verbose=1
+)
+
+# Predictions
+test_gen.reset()
+
+expB_predictions = retrain_model.predict(
+    test_gen,
+    verbose=1
+)
+
+expB_y_pred = np.argmax(expB_predictions, axis=1)
+expB_y_true = test_gen.classes
+
+# Scikit-learn metrics
+expB_accuracy = accuracy_score(
+    expB_y_true,
+    expB_y_pred
+)
+
+expB_precision = precision_score(
+    expB_y_true,
+    expB_y_pred,
+    average='macro',
+    zero_division=0
+)
+
+expB_recall = recall_score(
+    expB_y_true,
+    expB_y_pred,
+    average='macro',
+    zero_division=0
+)
+
+expB_f1 = f1_score(
+    expB_y_true,
+    expB_y_pred,
+    average='macro',
+    zero_division=0
+)
+
+expB_precision_w = precision_score(
+    expB_y_true,
+    expB_y_pred,
+    average='weighted',
+    zero_division=0
+)
+
+expB_recall_w = recall_score(
+    expB_y_true,
+    expB_y_pred,
+    average='weighted',
+    zero_division=0
+)
+
+expB_f1_w = f1_score(
+    expB_y_true,
+    expB_y_pred,
+    average='weighted',
+    zero_division=0
+)
+
+print()
+print('=' * 65)
+print('  EXPERIMENT B: RETRAINED MODEL - HELD-OUT TEST SET')
+print('=' * 65)
+
+print(f'  Test Loss:               {test_loss:.4f}')
+print(f'  Test Accuracy (Keras):   {test_accuracy_keras*100:.2f}%')
+print(f'  Test Accuracy (sklearn): {expB_accuracy*100:.2f}%')
+
+print(f'  Precision (macro):       {expB_precision*100:.2f}%')
+print(f'  Recall (macro):          {expB_recall*100:.2f}%')
+print(f'  F1-Score (macro):        {expB_f1*100:.2f}%')
+
+print(f'  Precision (weighted):    {expB_precision_w*100:.2f}%')
+print(f'  Recall (weighted):       {expB_recall_w*100:.2f}%')
+print(f'  F1-Score (weighted):     {expB_f1_w*100:.2f}%')
+
+print('=' * 65)
+print('  Split: 80% train / 10% validation / 10% test | Seed: 42')
+print('  Preprocessing: MobileNetV2 preprocess_input ([-1, 1])')
+print('  Test set was not used for gradient updates or model selection.')
+print('=' * 65)
+--- CELL 21 ---
+# ============================================================
+# Experiment B: Classification Report
+# ============================================================
+
+print('Experiment B - Per-Class Classification Report:')
+print('=' * 80)
+
+expB_report = classification_report(
+    expB_y_true,
+    expB_y_pred,
+    target_names=CLASS_NAMES,
+    zero_division=0
+)
+
+print(expB_report)
+
+# Save in the current notebook/project directory
+OUTPUT_PATH = 'expB_classification_report.txt'
+
+with open(OUTPUT_PATH, 'w', encoding='utf-8') as f:
+    f.write('EXPERIMENT B: Retrained Model (HELD-OUT TEST EVALUATION)\n')
+    f.write('Split: 80% train / 10% validation / 10% test | Seed: 42\n')
+    f.write('Preprocessing: MobileNetV2 preprocess_input ([-1, 1])\n')
+    f.write('Test set was not used for gradient updates or model selection.\n')
+    f.write('=' * 60 + '\n')
+
+    f.write(f'Test Accuracy: {expB_accuracy*100:.2f}%\n')
+    f.write(f'Precision (macro): {expB_precision*100:.2f}%\n')
+    f.write(f'Recall (macro): {expB_recall*100:.2f}%\n')
+    f.write(f'F1-Score (macro): {expB_f1*100:.2f}%\n\n')
+
+    f.write(expB_report)
+
+print(f'Saved: {OUTPUT_PATH}')
+--- CELL 22 ---
+# ============================================================
+# Training Curves - Experiment B Retrain
+# ============================================================
+
+# Combine training history from both phases
+combined_acc = (
+    history_phase1.history['accuracy']
+    + history_phase2.history['accuracy']
+)
+
+combined_val_acc = (
+    history_phase1.history['val_accuracy']
+    + history_phase2.history['val_accuracy']
+)
+
+combined_loss = (
+    history_phase1.history['loss']
+    + history_phase2.history['loss']
+)
+
+combined_val_loss = (
+    history_phase1.history['val_loss']
+    + history_phase2.history['val_loss']
+)
+
+total_epochs = len(combined_acc)
+phase1_epochs = len(history_phase1.history['accuracy'])
+
+epochs = range(1, total_epochs + 1)
+
+# ============================================================
+# Accuracy Curve
+# ============================================================
+
+plt.figure(figsize=(10, 6))
+
+plt.plot(
+    epochs,
+    [a * 100 for a in combined_acc],
+    marker='o',
+    markersize=4,
+    label='Training Accuracy',
+    linewidth=2
+)
+
+plt.plot(
+    epochs,
+    [a * 100 for a in combined_val_acc],
+    marker='s',
+    markersize=4,
+    label='Validation Accuracy',
+    linewidth=2
+)
+
+plt.axvline(
+    x=phase1_epochs + 0.5,
+    linestyle='--',
+    alpha=0.7,
+    label='Fine-tuning starts'
+)
+
+plt.xlabel('Epoch')
+plt.ylabel('Accuracy (%)')
+plt.title('Experiment B: Training and Validation Accuracy')
+plt.legend()
+plt.grid(True, alpha=0.3)
+plt.ylim(0, 105)
+plt.tight_layout()
+
+plt.savefig(
+    'expB_accuracy_vs_epoch.png',
+    dpi=300,
+    bbox_inches='tight'
+)
+
+plt.show()
+
+
+# ============================================================
+# Loss Curve
+# ============================================================
+
+plt.figure(figsize=(10, 6))
+
+plt.plot(
+    epochs,
+    combined_loss,
+    marker='o',
+    markersize=4,
+    label='Training Loss',
+    linewidth=2
+)
+
+plt.plot(
+    epochs,
+    combined_val_loss,
+    marker='s',
+    markersize=4,
+    label='Validation Loss',
+    linewidth=2
+)
+
+plt.axvline(
+    x=phase1_epochs + 0.5,
+    linestyle='--',
+    alpha=0.7,
+    label='Fine-tuning starts'
+)
+
+plt.xlabel('Epoch')
+plt.ylabel('Loss')
+plt.title('Experiment B: Training and Validation Loss')
+plt.legend()
+plt.grid(True, alpha=0.3)
+plt.tight_layout()
+
+plt.savefig(
+    'expB_loss_vs_epoch.png',
+    dpi=300,
+    bbox_inches='tight'
+)
+
+plt.show()
+
+
+# ============================================================
+# Combined Figure
+# ============================================================
+
+fig, axes = plt.subplots(1, 2, figsize=(16, 6))
+
+# Accuracy
+axes[0].plot(
+    epochs,
+    [a * 100 for a in combined_acc],
+    marker='o',
+    markersize=4,
+    label='Training Accuracy'
+)
+
+axes[0].plot(
+    epochs,
+    [a * 100 for a in combined_val_acc],
+    marker='s',
+    markersize=4,
+    label='Validation Accuracy'
+)
+
+axes[0].axvline(
+    x=phase1_epochs + 0.5,
+    linestyle='--',
+    alpha=0.7,
+    label='Fine-tuning starts'
+)
+
+axes[0].set_xlabel('Epoch')
+axes[0].set_ylabel('Accuracy (%)')
+axes[0].set_title('Training and Validation Accuracy')
+axes[0].legend()
+axes[0].grid(True, alpha=0.3)
+axes[0].set_ylim(0, 105)
+
+
+# Loss
+axes[1].plot(
+    epochs,
+    combined_loss,
+    marker='o',
+    markersize=4,
+    label='Training Loss'
+)
+
+axes[1].plot(
+    epochs,
+    combined_val_loss,
+    marker='s',
+    markersize=4,
+    label='Validation Loss'
+)
+
+axes[1].axvline(
+    x=phase1_epochs + 0.5,
+    linestyle='--',
+    alpha=0.7,
+    label='Fine-tuning starts'
+)
+
+axes[1].set_xlabel('Epoch')
+axes[1].set_ylabel('Loss')
+axes[1].set_title('Training and Validation Loss')
+axes[1].legend()
+axes[1].grid(True, alpha=0.3)
+
+
+plt.suptitle(
+    'Experiment B: MobileNetV2 Training History\n'
+    '(80/10/10 split, MobileNetV2 preprocess_input, seed=42)',
+    fontsize=14,
+    y=1.02
+)
+
+plt.tight_layout()
+
+plt.savefig(
+    'expB_training_curves.png',
+    dpi=300,
+    bbox_inches='tight'
+)
+
+plt.show()
+
+print('Saved:')
+print('- expB_accuracy_vs_epoch.png')
+print('- expB_loss_vs_epoch.png')
+print('- expB_training_curves.png')
+--- CELL 23 ---
+# ============================================================
+# Individual Accuracy and Loss Curves
+# ============================================================
+
+epochs = range(1, total_epochs + 1)
+
+# ------------------------------------------------------------
+# Accuracy Curve
+# ------------------------------------------------------------
+
+fig, ax = plt.subplots(figsize=(10, 6))
+
+ax.plot(
+    epochs,
+    [a * 100 for a in combined_acc],
+    marker='o',
+    markersize=5,
+    label='Training Accuracy',
+    linewidth=2.5
+)
+
+ax.plot(
+    epochs,
+    [a * 100 for a in combined_val_acc],
+    marker='s',
+    markersize=5,
+    label='Validation Accuracy',
+    linewidth=2.5
+)
+
+ax.axvline(
+    x=phase1_epochs + 0.5,
+    linestyle='--',
+    alpha=0.7,
+    label=f'Fine-tuning starts (Epoch {phase1_epochs + 1})'
+)
+
+ax.set_xlabel('Epoch', fontsize=13, fontweight='bold')
+ax.set_ylabel('Accuracy (%)', fontsize=13, fontweight='bold')
+ax.set_title(
+    'MobileNetV2 Training and Validation Accuracy',
+    fontsize=14,
+    fontweight='bold'
+)
+
+ax.legend(fontsize=11, loc='lower right')
+ax.grid(True, alpha=0.3)
+ax.set_ylim(0, 105)
+
+plt.tight_layout()
+plt.savefig('expB_accuracy_vs_epoch.png', dpi=300, bbox_inches='tight')
+plt.show()
+
+print('Saved: expB_accuracy_vs_epoch.png')
+
+
+# ------------------------------------------------------------
+# Loss Curve
+# ------------------------------------------------------------
+
+fig, ax = plt.subplots(figsize=(10, 6))
+
+ax.plot(
+    epochs,
+    combined_loss,
+    marker='o',
+    markersize=5,
+    label='Training Loss',
+    linewidth=2.5
+)
+
+ax.plot(
+    epochs,
+    combined_val_loss,
+    marker='s',
+    markersize=5,
+    label='Validation Loss',
+    linewidth=2.5
+)
+
+ax.axvline(
+    x=phase1_epochs + 0.5,
+    linestyle='--',
+    alpha=0.7,
+    label=f'Fine-tuning starts (Epoch {phase1_epochs + 1})'
+)
+
+ax.set_xlabel('Epoch', fontsize=13, fontweight='bold')
+ax.set_ylabel('Loss', fontsize=13, fontweight='bold')
+ax.set_title(
+    'MobileNetV2 Training and Validation Loss',
+    fontsize=14,
+    fontweight='bold'
+)
+
+ax.legend(fontsize=11, loc='upper right')
+ax.grid(True, alpha=0.3)
+
+plt.tight_layout()
+plt.savefig('expB_loss_vs_epoch.png', dpi=300, bbox_inches='tight')
+plt.show()
+
+print('Saved: expB_loss_vs_epoch.png')
+--- CELL 24 ---
+# ============================================================
+# Experiment B: Confusion Matrix
+# ============================================================
+
+expB_cm = confusion_matrix(
+    expB_y_true,
+    expB_y_pred
+)
+
+fig, ax = plt.subplots(figsize=(28, 24))
+
+sns.heatmap(
+    expB_cm,
+    annot=False,
+    cmap='Blues',
+    xticklabels=CLASS_NAMES,
+    yticklabels=CLASS_NAMES,
+    ax=ax,
+    linewidths=0.3,
+    linecolor='lightgray'
+)
+
+ax.set_xlabel(
+    'Predicted Label',
+    fontsize=14,
+    fontweight='bold'
+)
+
+ax.set_ylabel(
+    'True Label',
+    fontsize=14,
+    fontweight='bold'
+)
+
+ax.set_title(
+    f'Experiment B: Retrained MobileNetV2 - Confusion Matrix\n'
+    f'Held-out Test Accuracy: {expB_accuracy*100:.2f}% | '
+    f'80/10/10 split, seed=42',
+    fontsize=16,
+    fontweight='bold',
+    pad=20
+)
+
+plt.xticks(rotation=90, fontsize=6)
+plt.yticks(rotation=0, fontsize=6)
+
+plt.tight_layout()
+
+plt.savefig(
+    'expB_confusion_matrix.png',
+    dpi=300,
+    bbox_inches='tight'
+)
+
+plt.show()
+
+print('Saved: expB_confusion_matrix.png')
+--- CELL 25 ---
+# ============================================================
+# Experiment B: Normalized Confusion Matrix
+# ============================================================
+
+# Normalize each row by the number of true samples in that class
+row_sums = expB_cm.sum(axis=1, keepdims=True)
+
+expB_cm_norm = np.divide(
+    expB_cm.astype(float),
+    row_sums,
+    out=np.zeros_like(expB_cm, dtype=float),
+    where=row_sums != 0
+)
+
+fig, ax = plt.subplots(figsize=(28, 24))
+
+sns.heatmap(
+    expB_cm_norm,
+    annot=False,
+    cmap='YlOrRd',
+    xticklabels=CLASS_NAMES,
+    yticklabels=CLASS_NAMES,
+    ax=ax,
+    vmin=0,
+    vmax=1,
+    linewidths=0.3,
+    linecolor='lightgray'
+)
+
+ax.set_xlabel(
+    'Predicted Label',
+    fontsize=14,
+    fontweight='bold'
+)
+
+ax.set_ylabel(
+    'True Label',
+    fontsize=14,
+    fontweight='bold'
+)
+
+ax.set_title(
+    'Experiment B: Normalized Confusion Matrix\n'
+    '(Each row normalized by the number of true samples)',
+    fontsize=16,
+    fontweight='bold',
+    pad=20
+)
+
+plt.xticks(rotation=90, fontsize=6)
+plt.yticks(rotation=0, fontsize=6)
+
+plt.tight_layout()
+
+plt.savefig(
+    'expB_confusion_matrix_normalized.png',
+    dpi=300,
+    bbox_inches='tight'
+)
+
+plt.show()
+
+print('Saved: expB_confusion_matrix_normalized.png')
+--- CELL 26 ---
+# ============================================================
+# Experiment B: 20 Classes with Lowest Test Recall
+# ============================================================
+
+# Per-class recall = correctly predicted samples / total true samples
+row_sums = expB_cm.sum(axis=1)
+
+expB_per_class_recall = np.divide(
+    expB_cm.diagonal(),
+    row_sums,
+    out=np.zeros_like(row_sums, dtype=float),
+    where=row_sums != 0
+)
+
+# Get the 20 classes with the lowest recall
+worst_indices = np.argsort(expB_per_class_recall)[:20]
+
+worst_names = [CLASS_NAMES[i] for i in worst_indices]
+
+# Extract the confusion matrix for these classes
+cm_subset = expB_cm[np.ix_(worst_indices, worst_indices)]
+
+# Plot
+fig, ax = plt.subplots(figsize=(14, 12))
+
+sns.heatmap(
+    cm_subset,
+    annot=True,
+    fmt='d',
+    cmap='Reds',
+    xticklabels=worst_names,
+    yticklabels=worst_names,
+    ax=ax,
+    linewidths=0.5
+)
+
+ax.set_xlabel(
+    'Predicted Label',
+    fontsize=12,
+    fontweight='bold'
+)
+
+ax.set_ylabel(
+    'True Label',
+    fontsize=12,
+    fontweight='bold'
+)
+
+ax.set_title(
+    'Experiment B: 20 Classes with Lowest Test Recall',
+    fontsize=14,
+    fontweight='bold',
+    pad=15
+)
+
+plt.xticks(rotation=45, ha='right', fontsize=9)
+plt.yticks(rotation=0, fontsize=9)
+
+plt.tight_layout()
+
+plt.savefig(
+    'expB_top20_lowest_recall.png',
+    dpi=300,
+    bbox_inches='tight'
+)
+
+plt.show()
+
+print('Saved: expB_top20_lowest_recall.png')
+
+# Print results
+print('\n20 classes with lowest test recall:')
+
+for i in worst_indices:
+    correct = expB_cm[i, i]
+    total = row_sums[i]
+
+    print(
+        f'  {CLASS_NAMES[i]:35s} '
+        f'recall = {expB_per_class_recall[i]*100:.1f}% '
+        f'({correct}/{total} correctly classified)'
+    )
+--- CELL 27 ---
+# ============================================================
+# Experiment B: Per-Class Recall Bar Chart
+# ============================================================
+
+# Sort classes from lowest to highest recall
+sorted_indices = np.argsort(expB_per_class_recall)
+
+sorted_names = [
+    CLASS_NAMES[i]
+    for i in sorted_indices
+]
+
+sorted_recalls = expB_per_class_recall[sorted_indices]
+
+
+# Create chart
+fig, ax = plt.subplots(figsize=(14, 22))
+
+bars = ax.barh(
+    range(len(sorted_names)),
+    sorted_recalls * 100,
+    edgecolor='white',
+    linewidth=0.3
+)
+
+ax.set_yticks(range(len(sorted_names)))
+ax.set_yticklabels(sorted_names, fontsize=7)
+
+ax.set_xlabel(
+    'Recall (%)',
+    fontsize=12,
+    fontweight='bold'
+)
+
+ax.set_title(
+    f'Experiment B: Per-Class Recall\n'
+    f'(Overall Test Accuracy: {expB_accuracy*100:.2f}%)',
+    fontsize=14,
+    fontweight='bold',
+    pad=15
+)
+
+# Overall test accuracy reference line
+ax.axvline(
+    x=expB_accuracy * 100,
+    linestyle='--',
+    linewidth=1.5,
+    label=f'Overall Accuracy: {expB_accuracy*100:.1f}%'
+)
+
+ax.legend(fontsize=10)
+
+ax.set_xlim(0, 105)
+
+
+# Add percentage labels
+for bar, recall in zip(bars, sorted_recalls):
+
+    ax.text(
+        bar.get_width() + 1,
+        bar.get_y() + bar.get_height() / 2,
+        f'{recall*100:.0f}%',
+        va='center',
+        fontsize=5.5
+    )
+
+
+plt.tight_layout()
+
+plt.savefig(
+    'expB_per_class_recall.png',
+    dpi=300,
+    bbox_inches='tight'
+)
+
+plt.show()
+
+print('Saved: expB_per_class_recall.png')
+--- CELL 28 ---
+# ============================================================
+# Experiment B: Metrics Summary Bar Chart
+# ============================================================
+
+metrics_names = [
+    'Accuracy',
+    'Precision\n(macro)',
+    'Recall\n(macro)',
+    'F1-Score\n(macro)',
+    'Precision\n(weighted)',
+    'Recall\n(weighted)',
+    'F1-Score\n(weighted)'
+]
+
+metrics_values = [
+    expB_accuracy,
+    expB_precision,
+    expB_recall,
+    expB_f1,
+    expB_precision_w,
+    expB_recall_w,
+    expB_f1_w
+]
+
+fig, ax = plt.subplots(figsize=(12, 6))
+
+bars = ax.bar(
+    metrics_names,
+    [v * 100 for v in metrics_values],
+    edgecolor='white',
+    linewidth=0.5,
+    width=0.6
+)
+
+# Add percentage labels
+for bar, val in zip(bars, metrics_values):
+    ax.text(
+        bar.get_x() + bar.get_width() / 2,
+        bar.get_height() + 1,
+        f'{val * 100:.2f}%',
+        ha='center',
+        va='bottom',
+        fontsize=10,
+        fontweight='bold'
+    )
+
+ax.set_ylabel(
+    'Score (%)',
+    fontsize=12,
+    fontweight='bold'
+)
+
+ax.set_title(
+    'Experiment B: MobileNetV2 Held-Out Test Evaluation Metrics',
+    fontsize=14,
+    fontweight='bold',
+    pad=15
+)
+
+ax.set_ylim(0, 110)
+ax.grid(axis='y', alpha=0.3)
+
+plt.tight_layout()
+
+plt.savefig(
+    'expB_metrics_summary.png',
+    dpi=300,
+    bbox_inches='tight'
+)
+
+plt.show()
+
+print('Saved: expB_metrics_summary.png')
+--- CELL 29 ---
+# ============================================================
+# Experiment B: Sample predictions grid
+# ============================================================
+test_gen.reset()
+filenames = test_gen.filenames
+
+correct_mask = expB_y_pred == expB_y_true
+incorrect_mask = ~correct_mask
+correct_indices = np.where(correct_mask)[0]
+incorrect_indices = np.where(incorrect_mask)[0]
+
+print(f'Correct: {len(correct_indices)}, Incorrect: {len(incorrect_indices)}')
+
+np.random.seed(SEED)
+n_samples = min(5, len(correct_indices))
+n_incorrect = min(n_samples, len(incorrect_indices))
+sample_correct = np.random.choice(correct_indices, n_samples, replace=False)
+sample_incorrect = np.random.choice(incorrect_indices, n_incorrect, replace=False) if n_incorrect > 0 else []
+
+fig, axes = plt.subplots(2, n_samples, figsize=(4*n_samples, 9))
+fig.suptitle('Experiment B: Sample Predictions (Retrained MobileNetV2)',
+             fontsize=16, fontweight='bold', y=1.02)
+
+for col, idx in enumerate(sample_correct):
+    img_path = os.path.join(TEST_DIR, filenames[idx])
+    img = plt.imread(img_path)
+    ax = axes[0, col] if n_samples > 1 else axes[0]
+    ax.imshow(img)
+    ax.set_title(f'Correct: {CLASS_NAMES[expB_y_true[idx]]}', fontsize=9, color='green', fontweight='bold')
+    ax.set_xlabel(f'Pred: {CLASS_NAMES[expB_y_pred[idx]]}\nConf: {expB_predictions[idx][expB_y_pred[idx]]*100:.1f}%', fontsize=8)
+    ax.set_xticks([]); ax.set_yticks([])
+
+for col, idx in enumerate(sample_incorrect):
+    img_path = os.path.join(TEST_DIR, filenames[idx])
+    img = plt.imread(img_path)
+    ax = axes[1, col] if n_samples > 1 else axes[1]
+    ax.imshow(img)
+    ax.set_title(f'Wrong - True: {CLASS_NAMES[expB_y_true[idx]]}', fontsize=9, color='red', fontweight='bold')
+    ax.set_xlabel(f'Pred: {CLASS_NAMES[expB_y_pred[idx]]}\nConf: {expB_predictions[idx][expB_y_pred[idx]]*100:.1f}%', fontsize=8)
+    ax.set_xticks([]); ax.set_yticks([])
+
+for col in range(len(sample_incorrect), n_samples):
+    ax = axes[1, col] if n_samples > 1 else axes[1]
+    ax.axis('off')
+
+if n_samples > 1:
+    axes[0, 0].set_ylabel('CORRECT', fontsize=12, fontweight='bold', color='green')
+    axes[1, 0].set_ylabel('INCORRECT', fontsize=12, fontweight='bold', color='red')
+
+plt.tight_layout()
+plt.savefig('/content/expB_sample_predictions.png', dpi=300, bbox_inches='tight')
+plt.show()
+print('Saved: /content/expB_sample_predictions.png')
+--- CELL 30 ---
+# ============================================================
+# Experiment B: Per-Class Performance Extremes
+# ============================================================
+
+prec_per_class, rec_per_class, f1_per_class, support = (
+    precision_recall_fscore_support(
+        expB_y_true,
+        expB_y_pred,
+        average=None,
+        zero_division=0
+    )
+)
+
+# 10 lowest and 10 highest F1-score classes
+bottom_10_idx = np.argsort(f1_per_class)[:10]
+top_10_idx = np.argsort(f1_per_class)[-10:][::-1]
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(18, 8))
+
+x = np.arange(10)
+width = 0.25
+
+
+# ============================================================
+# Top 10 Classes
+# ============================================================
+
+ax1.barh(
+    x - width,
+    [prec_per_class[i] * 100 for i in top_10_idx],
+    width,
+    label='Precision'
+)
+
+ax1.barh(
+    x,
+    [rec_per_class[i] * 100 for i in top_10_idx],
+    width,
+    label='Recall'
+)
+
+ax1.barh(
+    x + width,
+    [f1_per_class[i] * 100 for i in top_10_idx],
+    width,
+    label='F1-Score'
+)
+
+ax1.set_yticks(x)
+
+ax1.set_yticklabels(
+    [CLASS_NAMES[i] for i in top_10_idx],
+    fontsize=9
+)
+
+ax1.set_xlabel('Score (%)', fontsize=11)
+ax1.set_title(
+    '10 Classes with Highest F1-Score',
+    fontsize=13,
+    fontweight='bold'
+)
+
+ax1.legend(fontsize=9)
+ax1.set_xlim(0, 110)
+ax1.grid(axis='x', alpha=0.3)
+
+
+# ============================================================
+# Bottom 10 Classes
+# ============================================================
+
+ax2.barh(
+    x - width,
+    [prec_per_class[i] * 100 for i in bottom_10_idx],
+    width,
+    label='Precision'
+)
+
+ax2.barh(
+    x,
+    [rec_per_class[i] * 100 for i in bottom_10_idx],
+    width,
+    label='Recall'
+)
+
+ax2.barh(
+    x + width,
+    [f1_per_class[i] * 100 for i in bottom_10_idx],
+    width,
+    label='F1-Score'
+)
+
+ax2.set_yticks(x)
+
+ax2.set_yticklabels(
+    [CLASS_NAMES[i] for i in bottom_10_idx],
+    fontsize=9
+)
+
+ax2.set_xlabel('Score (%)', fontsize=11)
+
+ax2.set_title(
+    '10 Classes with Lowest F1-Score',
+    fontsize=13,
+    fontweight='bold'
+)
+
+ax2.legend(fontsize=9)
+ax2.set_xlim(0, 110)
+ax2.grid(axis='x', alpha=0.3)
+
+
+# ============================================================
+# Final Figure
+# ============================================================
+
+plt.suptitle(
+    'Experiment B: Per-Class Performance Extremes',
+    fontsize=15,
+    fontweight='bold',
+    y=1.02
+)
+
+plt.tight_layout()
+
+plt.savefig(
+    'expB_precision_recall_extremes.png',
+    dpi=300,
+    bbox_inches='tight'
+)
+
+plt.show()
+
+print('Saved: expB_precision_recall_extremes.png')
+--- CELL 31 ---
+# ============================================================
+# Side-by-Side Comparison: Experiment A vs Experiment B
+# ============================================================
+
+print('=' * 85)
+print('  COMPARISON: EXPERIMENT A vs EXPERIMENT B')
+print('=' * 85)
+
+print(
+    f'{"Metric":<25s} '
+    f'{"Exp A (Exploratory)":>25s} '
+    f'{"Exp B (Held-Out Test)":>25s}'
+)
+
+print('-' * 85)
+
+print(
+    f'{"Accuracy":<25s} '
+    f'{expA_accuracy*100:>24.2f}% '
+    f'{expB_accuracy*100:>24.2f}%'
+)
+
+print(
+    f'{"Precision (macro)":<25s} '
+    f'{expA_precision*100:>24.2f}% '
+    f'{expB_precision*100:>24.2f}%'
+)
+
+print(
+    f'{"Recall (macro)":<25s} '
+    f'{expA_recall*100:>24.2f}% '
+    f'{expB_recall*100:>24.2f}%'
+)
+
+print(
+    f'{"F1-Score (macro)":<25s} '
+    f'{expA_f1*100:>24.2f}% '
+    f'{expB_f1*100:>24.2f}%'
+)
+
+print('-' * 85)
+
+print(
+    f'{"Training/test independence":<25s} '
+    f'{"Cannot be verified":>25s} '
+    f'{"Guaranteed by split":>25s}'
+)
+
+print(
+    f'{"Use as primary result?":<25s} '
+    f'{"No - exploratory":>25s} '
+    f'{"Yes - held-out test":>25s}'
+)
+
+print(
+    f'{"Preprocessing":<25s} '
+    f'{"Empirically evaluated":>25s} '
+    f'{"MobileNetV2 preprocess_input":>25s}'
+)
+
+print(
+    f'{"Evaluation split":<25s} '
+    f'{"Post-hoc split":>25s} '
+    f'{"Fixed 80/10/10 split":>25s}'
+)
+
+print('=' * 85)
+
+print()
+print('Conclusion:')
+print(
+    'Experiment B is used as the primary evaluation because '
+    'the test partition was held out before training.'
+)
+
+print(
+    'Experiment A is retained only as an exploratory analysis '
+    'because the original training data split is unavailable.'
+)
+--- CELL 32 ---
+# ============================================================
+# Zip All Results
+# ============================================================
+
+import os
+import shutil
+
+# Create results folder in current project directory
+results_dir = 'nutriscan_results'
+
+os.makedirs(results_dir, exist_ok=True)
+
+all_files = [
+    # --------------------------------------------------------
+    # Experiment A - Exploratory
+    # --------------------------------------------------------
+    'expA_classification_report.txt',
+    'expA_confusion_matrix.png',
+
+    # --------------------------------------------------------
+    # Experiment B - Held-out Test Evaluation
+    # --------------------------------------------------------
+    'expB_classification_report.txt',
+
+    'expB_training_curves.png',
+    'expB_accuracy_vs_epoch.png',
+    'expB_loss_vs_epoch.png',
+
+    'expB_confusion_matrix.png',
+    'expB_confusion_matrix_normalized.png',
+
+    'expB_top20_lowest_recall.png',
+    'expB_per_class_recall.png',
+
+    'expB_metrics_summary.png',
+    'expB_sample_predictions.png',
+    'expB_precision_recall_extremes.png',
+]
+
+copied = 0
+missing = []
+
+for f in all_files:
+
+    # Files are expected in the current notebook directory
+    if os.path.exists(f):
+
+        shutil.copy(
+            f,
+            os.path.join(results_dir, f)
+        )
+
+        copied += 1
+
+    else:
+        missing.append(f)
+
+
+# Create ZIP file
+zip_path = shutil.make_archive(
+    'nutriscan_results',
+    'zip',
+    results_dir
+)
+
+
+print('=' * 60)
+print(f'Packed {copied} files')
+print(f'ZIP created: {zip_path}')
+print('=' * 60)
+
+
+if missing:
+    print('\nFiles not found:')
+    for f in missing:
+        print(f'  - {f}')
+else:
+    print('\nAll expected files were successfully packed!')
+--- CELL 33 ---
+# ============================================================
+# Final Summary
+# ============================================================
+
+print()
+print('=' * 75)
+print('  NUTRISCAN EVALUATION - FINAL SUMMARY')
+print('=' * 75)
+
+print()
+print('  EXPERIMENT A (Exploratory - Existing Model):')
+print(f'    Accuracy: {expA_accuracy*100:.2f}% | '
+      f'F1-Score: {expA_f1*100:.2f}%')
+print('    Training/test independence cannot be verified because')
+print('    the original training split was not preserved.')
+print('    Results are treated as exploratory only.')
+
+print()
+print('  EXPERIMENT B (Retrained Model - Held-Out Test Evaluation):')
+print(f'    Accuracy: {expB_accuracy*100:.2f}% | '
+      f'F1-Score: {expB_f1*100:.2f}%')
+print('    Split: 80% train / 10% validation / 10% test')
+print('    Seed: 42')
+print('    Preprocessing: MobileNetV2 preprocess_input')
+print('    The test partition was held out during model training and')
+print('    model selection and is used as the primary evaluation result.')
+
+print()
+print('  DATASET')
+print('    Indian Food Images')
+print('    80 classes | 4,000 images | 50 images per class')
+
+print()
+print('  MODEL ARCHITECTURE')
+print('    MobileNetV2 + GlobalAveragePooling2D +')
+print('    Dropout(0.2) + Dense(80, softmax)')
+
+print()
+print('  TRAINING')
+print('    Phase 1: Frozen MobileNetV2 base')
+print('    Phase 2: Fine-tuning of the final 30 base-model layers')
+
+print()
+print('  REPRODUCIBILITY')
+print('    Fixed data split using seed=42')
+print('    Evaluation metrics and visualizations generated from')
+print('    the actual model predictions.')
+
+print('=' * 75)

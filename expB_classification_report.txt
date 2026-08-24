@@ -1,0 +1,96 @@
+EXPERIMENT B: Retrained Model (HELD-OUT TEST EVALUATION)
+Split: 80% train / 10% validation / 10% test | Seed: 42
+Preprocessing: MobileNetV2 preprocess_input ([-1, 1])
+Test set was not used for gradient updates or model selection.
+============================================================
+Test Accuracy: 55.75%
+Precision (macro): 61.60%
+Recall (macro): 55.75%
+F1-Score (macro): 55.76%
+
+                              precision    recall  f1-score   support
+
+                   adhirasam       0.75      0.60      0.67         5
+                   aloo_gobi       0.75      0.60      0.67         5
+                  aloo_matar       0.33      0.40      0.36         5
+                  aloo_methi       0.50      0.60      0.55         5
+           aloo_shimla_mirch       0.25      0.40      0.31         5
+                  aloo_tikki       0.50      0.40      0.44         5
+                      anarsa       1.00      0.40      0.57         5
+                     ariselu       0.40      0.40      0.40         5
+                bandar_laddu       0.50      0.40      0.44         5
+                     basundi       0.50      0.20      0.29         5
+                     bhatura       1.00      0.60      0.75         5
+               bhindi_masala       0.40      0.40      0.40         5
+                     biryani       1.00      0.80      0.89         5
+                      boondi       0.83      1.00      0.91         5
+              butter_chicken       0.67      0.40      0.50         5
+              chak_hao_kheer       1.00      0.40      0.57         5
+                   cham_cham       0.40      0.40      0.40         5
+                chana_masala       0.75      0.60      0.67         5
+                     chapati       0.57      0.80      0.67         5
+               chhena_kheeri       0.20      0.20      0.20         5
+              chicken_razala       1.00      0.40      0.57         5
+               chicken_tikka       0.25      0.20      0.22         5
+        chicken_tikka_masala       0.50      0.40      0.44         5
+                      chikki       1.00      0.60      0.75         5
+           daal_baati_churma       0.38      0.60      0.46         5
+                   daal_puri       0.33      0.20      0.25         5
+                 dal_makhani       0.50      0.60      0.55         5
+                   dal_tadka       0.43      0.60      0.50         5
+               dharwad_pedha       0.38      0.60      0.46         5
+                    doodhpak       0.67      0.80      0.73         5
+            double_ka_meetha       0.50      0.20      0.29         5
+                    dum_aloo       0.00      0.00      0.00         5
+              gajar_ka_halwa       0.83      1.00      0.91         5
+                     gavvalu       1.00      0.80      0.89         5
+                      ghevar       0.80      0.80      0.80         5
+                 gulab_jamun       0.33      0.60      0.43         5
+                      imarti       0.75      0.60      0.67         5
+                      jalebi       0.67      0.80      0.73         5
+                     kachori       0.22      0.40      0.29         5
+                kadai_paneer       0.30      0.60      0.40         5
+                kadhi_pakoda       0.36      0.80      0.50         5
+                   kajjikaya       1.00      0.60      0.75         5
+              kakinada_khaja       1.00      0.80      0.89         5
+                    kalakand       1.00      0.80      0.89         5
+               karela_bharta       0.60      0.60      0.60         5
+                       kofta       0.22      0.40      0.29         5
+             kuzhi_paniyaram       0.50      0.60      0.55         5
+                       lassi       0.71      1.00      0.83         5
+                    ledikeni       0.67      0.80      0.73         5
+                litti_chokha       1.00      0.40      0.57         5
+                    lyangcha       0.67      0.80      0.73         5
+                  maach_jhol       1.00      0.40      0.57         5
+makki_di_roti_sarson_da_saag       0.80      0.80      0.80         5
+                     malapua       0.33      0.20      0.25         5
+                   misi_roti       1.00      0.60      0.75         5
+                   misti_doi       0.43      0.60      0.50         5
+                       modak       0.50      0.80      0.62         5
+                  mysore_pak       0.80      0.80      0.80         5
+                        naan       0.80      0.80      0.80         5
+             navrattan_korma       0.33      0.20      0.25         5
+                palak_paneer       0.62      1.00      0.77         5
+        paneer_butter_masala       0.17      0.20      0.18         5
+                      phirni       0.20      0.20      0.20         5
+                       pithe       0.20      0.20      0.20         5
+                        poha       0.75      0.60      0.67         5
+                    poornalu       1.00      0.40      0.57         5
+                pootharekulu       0.83      1.00      0.91         5
+            qubani_ka_meetha       0.75      0.60      0.67         5
+                       rabri       1.00      0.40      0.57         5
+                   ras_malai       0.50      0.20      0.29         5
+                    rasgulla       0.43      0.60      0.50         5
+                     sandesh       0.60      0.60      0.60         5
+                 shankarpali       1.00      0.60      0.75         5
+                 sheer_korma       0.40      0.80      0.53         5
+                      sheera       0.20      0.20      0.20         5
+                   shrikhand       0.20      0.20      0.20         5
+                 sohan_halwa       1.00      1.00      1.00         5
+                 sohan_papdi       1.00      0.80      0.89         5
+                  sutar_feni       0.56      1.00      0.71         5
+                  unni_appam       1.00      0.40      0.57         5
+
+                    accuracy                           0.56       400
+                   macro avg       0.62      0.56      0.56       400
+                weighted avg       0.62      0.56      0.56       400
